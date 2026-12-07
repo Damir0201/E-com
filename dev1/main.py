@@ -1,12 +1,12 @@
-from typing import Annotated
-from sqlalchemy.ext.asyncio import AsyncSession
-from dev1.db import get_session
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from dev1.db import SessionDep
+from dev1.auth import router as auth_router
+from dev1.shop import router as shop_router
 
-app=FastAPI()
+app = FastAPI()
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 app.mount("/static", StaticFiles(directory="dev1/static"), name="static")
 
-import dev1.shop
+app.include_router(auth_router)
+app.include_router(shop_router)

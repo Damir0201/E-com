@@ -1,34 +1,36 @@
-from fastapi import HTTPException
+from fastapi import APIRouter, HTTPException
 from dev1.auth import AdminDep, UserDep
-from dev1.main import app, SessionDep, StaticFiles
-from dev1.db import engine
+from dev1.db import engine, SessionDep
 from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 from dev1.tables import *
 from dev1.schemas import *
 from fastapi.responses import FileResponse
 
-@app.get("/")
+router = APIRouter(tags=["Shop"])
+categories_router = APIRouter(prefix="/categories", tags=["Categories"])
+products_router = APIRouter(prefix="/products", tags=["Products"])
+cart_router = APIRouter(prefix="/cart", tags=["Cart"])
+orders_router = APIRouter(prefix="/orders", tags=["Orders"])
+
+@router.get("/")
 async def read_index():
-    return FileResponse("dev1/static/index.html")
+    return FileResponse("dev1/static/index.html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
-
-app.mount("/static", StaticFiles(directory="dev1/static"), name="static")
-
-@app.post('/setup_db', response_model=None)
+@router.post('/setup_db', response_model=None)
 async def setup_db(admin: User=AdminDep):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     return {"message": "Database reset successfully"}
 
-@app.get("/categories/")
+@categories_router.get("/")
 async def get_all_categories(db: SessionDep):
     query = select(Category).order_by(Category.id)
     categories = await db.scalars(query)
     return categories.all()
 
-@app.post("/categories/")
+@categories_router.post("/")
 async def create_category(category: CategoryCreateSchema, db: SessionDep, admin: User = AdminDep):
     query = select(Category).where(Category.name == category.name)
     result = await db.execute(query)
@@ -43,7 +45,7 @@ async def create_category(category: CategoryCreateSchema, db: SessionDep, admin:
     await db.refresh(new_category)
     return new_category
 
-@app.delete("/categories/{category_id}")
+@categories_router.delete("/{category_id}")
 async def delete_category(category_id: int, db: SessionDep, admin: User=AdminDep):
     query = select(Category).where(Category.id==category_id)
     res= await db.execute(query)
@@ -54,7 +56,7 @@ async def delete_category(category_id: int, db: SessionDep, admin: User=AdminDep
     await db.commit()
     return "Category deleted by admin"
 
-@app.get("/products/")
+@products_router.get("/")
 async def get_all_products(db: SessionDep,search: str | None = None, limit: int=10, offset: int=0):
     query = select(Product)
     if search:
@@ -63,7 +65,7 @@ async def get_all_products(db: SessionDep,search: str | None = None, limit: int=
     products = await db.scalars(query)
     return products.all()
 
-@app.post("/products/")
+@products_router.post("/")
 async def create_product(product: ProductCreateSchema, db: SessionDep, admin: User = AdminDep):
     query=select(Product).where(Product.title == product.title)
     result = await db.execute(query)
@@ -77,7 +79,7 @@ async def create_product(product: ProductCreateSchema, db: SessionDep, admin: Us
     await db.refresh(new_product)
     return new_product
 
-@app.put("/products/{product_id}")
+@products_router.put("/{product_id}")
 async def product_update(product_id: int, product_update: ProductUpdateSchema, db: SessionDep, admin: User = AdminDep):
     query = select(Product).where(Product.id == product_id)
     res = await db.execute(query)
@@ -100,7 +102,8 @@ async def product_update(product_id: int, product_update: ProductUpdateSchema, d
     await db.refresh(existing_product)
 
     return existing_product
-@app.delete("/products/{product_id}")
+
+@products_router.delete("/{product_id}")
 async def product_delete(product_id: int, db: SessionDep, admin: User = AdminDep):
     query = select(Product).where(Product.id==product_id)
     res = await db.execute(query)
@@ -113,7 +116,7 @@ async def product_delete(product_id: int, db: SessionDep, admin: User = AdminDep
     await db.commit()
     return "Product deleted"
 
-@app.post("/cart/add", response_model=CartItemSchema)
+@cart_router.post("/add", response_model=CartItemSchema)
 async def add_to_cart(add_item: CartItemAddSchema, db: SessionDep, user_id: int = UserDep):
     product = await db.scalar(select(Product).where(Product.id==add_item.product_id))
     if not product:
@@ -146,13 +149,14 @@ async def add_to_cart(add_item: CartItemAddSchema, db: SessionDep, user_id: int 
         .where(CartItem.id == new_cart_item.id)
     )
     return created_item
-@app.get("/cart/")
+
+@cart_router.get("/")
 async def get_cart(db: SessionDep, user_id: int = UserDep):
     query=select(CartItem).options(selectinload(CartItem.product)).where(CartItem.user_id==user_id).order_by(CartItem.id)
     result=await db.scalars(query)
     return result.all()
 
-@app.delete("/cart/{item_id}")
+@cart_router.delete("/{item_id}")
 async def delete_from_cart(item_id: int, db:SessionDep, user_id: int = UserDep):
     query = select(CartItem).where((CartItem.id==item_id)&(CartItem.user_id==user_id))
     result = await db.execute(query)
@@ -163,7 +167,7 @@ async def delete_from_cart(item_id: int, db:SessionDep, user_id: int = UserDep):
     await db.commit()
     return "Item deleted successfully"
 
-@app.patch("/cart/{item_id}")
+@cart_router.patch("/{item_id}")
 async def update_quantity(item_id: int, body: CartItemUpdateSchema, db:SessionDep, user_id: int = UserDep):
     query = select(CartItem).options(selectinload(CartItem.product)).where((CartItem.id==item_id) & (CartItem.user_id==user_id))
     res = await db.execute(query)
@@ -187,7 +191,7 @@ async def update_quantity(item_id: int, body: CartItemUpdateSchema, db:SessionDe
     return updated_item
 
 
-@app.post("/orders/", response_model=OrderSchema)
+@orders_router.post("/", response_model=OrderSchema)
 async def create_order(db: SessionDep, user_id: int = UserDep):
     query=select(CartItem).options(selectinload(CartItem.product)).where(CartItem.user_id==user_id)
     result = await db.execute(query)
@@ -244,8 +248,13 @@ async def create_order(db: SessionDep, user_id: int = UserDep):
     )
     return created_order
 
-@app.get("/orders/", response_model=list[OrderSchema])
+@orders_router.get("/", response_model=list[OrderSchema])
 async def get_user_orders(db: SessionDep, user_id: int = UserDep):
     query = select(Order).options(selectinload(Order.items)).where(Order.user_id == user_id).order_by(Order.id.desc())
     result = await db.scalars(query)
     return result.all()
+
+router.include_router(categories_router)
+router.include_router(products_router)
+router.include_router(cart_router)
+router.include_router(orders_router)

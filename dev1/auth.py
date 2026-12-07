@@ -1,9 +1,11 @@
-from fastapi import HTTPException, Response, Depends
+from fastapi import APIRouter, HTTPException, Response, Depends
 from dev1.security import *
 from pydantic import BaseModel, EmailStr, ConfigDict
-from dev1.main import SessionDep,app
+from dev1.db import SessionDep
 from sqlalchemy import select
 from dev1.tables import User
+
+router = APIRouter(prefix="/user", tags=["Auth"])
 
 class UserRegistrationSchema(BaseModel):
     username: str
@@ -11,12 +13,21 @@ class UserRegistrationSchema(BaseModel):
     password: str
 
 class UserLogin(BaseModel):
-    email: EmailStr
+    email: str
     password: str
 
     model_config = ConfigDict(from_attributes=True)
 
-@app.post('/user/registration')
+class UserPublicSchema(BaseModel):
+    id: int
+    username: str
+    email: str
+    is_admin: bool
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+@router.post('/registration', response_model=UserPublicSchema)
 async def registration(user: UserRegistrationSchema, db: SessionDep):
     query = select(User).where((User.email==user.email) | (User.username==user.username))
     result = await db.execute(query)
@@ -37,7 +48,7 @@ async def registration(user: UserRegistrationSchema, db: SessionDep):
         await db.refresh(new_user)
         return new_user
 
-@app.post('/user/login')
+@router.post('/login')
 async def login(cred: UserLogin, response: Response, db: SessionDep):
     exist_user:User | None = await db.scalar(
         select(User).where((User.email==cred.email) | (User.username==cred.email))
@@ -52,6 +63,9 @@ async def login(cred: UserLogin, response: Response, db: SessionDep):
 
     return{
         "message": "Login success",
+        "id": exist_user.id,
+        "username": exist_user.username,
+        "email": exist_user.email,
         "is_admin": exist_user.is_admin
     }
 
@@ -72,7 +86,15 @@ AdminDep=Depends(get_current_admin)
 UserDep=Depends(get_current_user_id)
 
 
-@app.post("/user/logout")
+@router.get("/me", response_model=UserPublicSchema)
+async def get_me(db: SessionDep, user_id: int = UserDep):
+    user = await db.scalar(select(User).where(User.id == user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+
+@router.post("/logout")
 async def logout(response: Response):
     security.unset_access_cookies(response=response)
     return {"message":"Successfully logged out"}

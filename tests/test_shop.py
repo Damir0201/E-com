@@ -1,7 +1,6 @@
 import pytest
 from httpx import AsyncClient, ASGITransport
 from dev1.main import app
-from dev1.auth import UserDep
 from dev1.security import security
 
 @pytest.mark.asyncio
